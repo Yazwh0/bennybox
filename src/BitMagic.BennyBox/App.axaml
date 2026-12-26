@@ -56,11 +56,14 @@
     </Application.Resources>
 
     <Application.Styles>
-        <styling:FluentAvaloniaTheme />
+        <!-- Amber accent instead of the Windows accent colour, so checkboxes, sliders, progress
+             rings and dialogs' primary buttons match the palette rather than going system purple/blue. -->
+        <styling:FluentAvaloniaTheme PreferUserAccentColor="False" CustomAccentColor="#D9995A" />
 
-        <!-- Nav bar / transport bar icon buttons - background is left to whatever set it locally
-             (the active-page highlight uses ActiveTagToBackgroundConverter per-button in
-             MainWindow.axaml) so this only supplies the shared border/corner/foreground chrome.
+        <!-- Nav bar / transport bar icon buttons - idle background is the glass panel unless set
+             locally (the active-page highlight uses ActiveTagToBackgroundConverter per-button in
+             MainWindow.axaml, and a local value beats this style). Without it the idle fill fell
+             back to FluentAvaloniaTheme's lighter grey, which is why some buttons didn't match.
              pointerover/pressed explicitly override the template's ContentPresenter Background/
              BorderBrush - FluentAvaloniaTheme's default Button theme recolors that same part on
              those pseudo-classes using its own (grey, unrelated) palette, which otherwise "flashes"
@@ -69,6 +72,7 @@
              stays a light wash so moving across several buttons in a row reads as a gentle ripple,
              not a flash; pressed is deliberately more saturated so clicking still gives real feedback. -->
         <Style Selector="Button.glass-nav">
+            <Setter Property="Background" Value="{StaticResource GlassPanelBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource GlassBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="6" />
@@ -105,6 +109,13 @@
             <Setter Property="Background" Value="{StaticResource AccentGlassBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
         </Style>
+        <!-- FluentAvaloniaTheme has its own Button.accent (solid accent fill, dark text) that paints
+             the ContentPresenter directly, so it beat the setters above until pinned here too. -->
+        <Style Selector="Button.glass-ctrl.accent /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource AccentGlassBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource GlassTextBrush}" />
+        </Style>
         <Style Selector="Button.glass-ctrl.accent:pointerover /template/ ContentPresenter">
             <Setter Property="Background" Value="{StaticResource AccentGlassBrushStrong}" />
             <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
@@ -112,6 +123,18 @@
         <Style Selector="Button.glass-ctrl.accent:pressed /template/ ContentPresenter">
             <Setter Property="Background" Value="{StaticResource AccentBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+        </Style>
+
+        <!-- Disabled (e.g. Today/previous/next/refresh while the guide loads): the theme's own
+             disabled state swaps in its grey palette the same way hover does, so keep the button's
+             idle colours and just fade it. -->
+        <Style Selector="Button.glass-nav:disabled, Button.glass-ctrl:disabled">
+            <Setter Property="Opacity" Value="0.45" />
+        </Style>
+        <Style Selector="Button.glass-nav:disabled /template/ ContentPresenter, Button.glass-ctrl:disabled /template/ ContentPresenter">
+            <Setter Property="Background" Value="{Binding $parent[Button].Background}" />
+            <Setter Property="BorderBrush" Value="{Binding $parent[Button].BorderBrush}" />
+            <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}" />
         </Style>
 
         <!-- Fully-inert variant for any glass-nav/glass-ctrl button living inside its own

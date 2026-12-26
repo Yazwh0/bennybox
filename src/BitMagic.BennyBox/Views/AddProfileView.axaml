@@ -45,7 +45,7 @@
                 <TextBlock Text="Password" />
                 <TextBox Text="{Binding XtreamPassword}" PasswordChar="●" />
             </StackPanel>
-            <Button Content="Test Connection" Command="{Binding TestConnectionCommand}" IsEnabled="{Binding !IsTestingConnection}" />
+            <Button Classes="glass-ctrl" Content="Test Connection" Command="{Binding TestConnectionCommand}" IsEnabled="{Binding !IsTestingConnection}" />
             <TextBlock Text="{Binding TestResultMessage}"
                         TextWrapping="Wrap"
                         IsVisible="{Binding HasTestResult}" />
@@ -70,7 +70,7 @@
             </StackPanel>
             <TextBlock Text="With an API key, the username just picks whose libraries to show (can be left blank if the server has one user)."
                         Opacity="0.7" FontSize="12" TextWrapping="Wrap" />
-            <Button Content="Connect &amp; Load Libraries" Command="{Binding TestConnectionCommand}" IsEnabled="{Binding !IsTestingConnection}" />
+            <Button Classes="glass-ctrl" Content="Connect &amp; Load Libraries" Command="{Binding TestConnectionCommand}" IsEnabled="{Binding !IsTestingConnection}" />
             <TextBlock Text="{Binding TestResultMessage}"
                         TextWrapping="Wrap"
                         IsVisible="{Binding HasTestResult}" />
@@ -100,21 +100,21 @@
                 <TextBlock Text="Movies Folder" />
                 <Grid ColumnDefinitions="*,Auto">
                     <TextBox Grid.Column="0" Text="{Binding LocalMoviesPath}" IsReadOnly="True" PlaceholderText="Not set" />
-                    <Button Grid.Column="1" Content="Browse..." Click="OnBrowseMoviesFolderClick" Margin="6,0,0,0" />
+                    <Button Classes="glass-ctrl" Grid.Column="1" Content="Browse..." Click="OnBrowseMoviesFolderClick" Margin="6,0,0,0" />
                 </Grid>
             </StackPanel>
             <StackPanel Spacing="4">
                 <TextBlock Text="TV Shows Folder" />
                 <Grid ColumnDefinitions="*,Auto">
                     <TextBox Grid.Column="0" Text="{Binding LocalSeriesPath}" IsReadOnly="True" PlaceholderText="Not set" />
-                    <Button Grid.Column="1" Content="Browse..." Click="OnBrowseSeriesFolderClick" Margin="6,0,0,0" />
+                    <Button Classes="glass-ctrl" Grid.Column="1" Content="Browse..." Click="OnBrowseSeriesFolderClick" Margin="6,0,0,0" />
                 </Grid>
             </StackPanel>
             <StackPanel Spacing="4">
                 <TextBlock Text="Clips Folder" />
                 <Grid ColumnDefinitions="*,Auto">
                     <TextBox Grid.Column="0" Text="{Binding LocalClipsPath}" IsReadOnly="True" PlaceholderText="Not set" />
-                    <Button Grid.Column="1" Content="Browse..." Click="OnBrowseClipsFolderClick" Margin="6,0,0,0" />
+                    <Button Classes="glass-ctrl" Grid.Column="1" Content="Browse..." Click="OnBrowseClipsFolderClick" Margin="6,0,0,0" />
                 </Grid>
             </StackPanel>
         </StackPanel>

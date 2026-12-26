@@ -158,8 +158,8 @@
                     <!-- Six lines still isn't always the whole plot - this is the actual "read it all"
                          path: a Flyout floats above the layout rather than pushing it down, so reading
                          the full description never costs the episode list any space. -->
-                    <Button Content="Read full description" FontSize="11" Padding="0" Margin="0,-2,0,0"
-                            Background="Transparent" BorderThickness="0" HorizontalAlignment="Left"
+                    <Button Classes="glass-nav flat" Content="Read full description" FontSize="11" Padding="0" Margin="0,-2,0,0"
+                            HorizontalAlignment="Left"
                             IsVisible="{Binding SelectedSeries.HasPlot}">
                         <Button.Flyout>
                             <Flyout Placement="Bottom">
