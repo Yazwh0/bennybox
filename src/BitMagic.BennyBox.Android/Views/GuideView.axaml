@@ -34,7 +34,7 @@
             <TextBlock Text="{Binding LoadError}" Foreground="OrangeRed" TextWrapping="Wrap" IsVisible="{Binding HasLoadError}" />
             <Grid ColumnDefinitions="*,Auto,Auto">
                 <TextBox Grid.Column="0" Text="{Binding SearchText}" Watermark="Search channels or what's on..." />
-                <ui:FAProgressRing Grid.Column="1" IsActive="{Binding IsLoading}" IsVisible="{Binding IsLoading}" Width="18" Height="18" Margin="6,0,0,0" />
+                <ui:FAProgressRing Grid.Column="1" IsActive="{Binding IsUpdating}" IsVisible="{Binding IsUpdating}" Width="18" Height="18" Margin="6,0,0,0" />
                 <Button Grid.Column="2" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsLoading}" Margin="6,0,0,0"
                         Width="48" Height="48" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                     <ui:FASymbolIcon Symbol="Refresh" FontSize="16" />

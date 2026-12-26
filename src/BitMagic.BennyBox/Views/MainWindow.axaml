@@ -283,30 +283,45 @@
                                VerticalAlignment="Center" Margin="8,0,0,0" FontSize="11" Foreground="{StaticResource GlassTextDimBrush}" />
                 </Grid>
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                    <!-- One fixed size for every button (and the track pickers' height): the ⏪/⏩ emoji are
+                         taller than the symbol icons, so sized to content the skip buttons stood taller. -->
+                    <StackPanel.Styles>
+                        <Style Selector="Button.glass-ctrl">
+                            <Setter Property="Width" Value="44" />
+                            <Setter Property="Height" Value="36" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="VerticalAlignment" Value="Center" />
+                            <Setter Property="HorizontalContentAlignment" Value="Center" />
+                            <Setter Property="VerticalContentAlignment" Value="Center" />
+                        </Style>
+                        <Style Selector="ComboBox">
+                            <Setter Property="Height" Value="36" />
+                        </Style>
+                    </StackPanel.Styles>
                     <!-- Icon-only, matching the sidebar nav's look. No tooltips here - unlike the
                          sidebar (where the icon is the only label a page ever gets), these icons are
                          common/self-explanatory playback controls, and a tooltip on every one of them
                          just adds noise while moving the mouse across the bar. -->
-                    <Button Classes="glass-ctrl" Command="{Binding Player.StopCommand}" Padding="10,6">
+                    <Button Classes="glass-ctrl" Command="{Binding Player.StopCommand}">
                         <ui:FASymbolIcon Symbol="StopFilled" FontSize="16" />
                     </Button>
-                    <Button Classes="glass-ctrl" Command="{Binding Player.SkipBackwardCommand}" IsVisible="{Binding Player.IsSeekable}" Padding="10,6">
+                    <Button Classes="glass-ctrl" Command="{Binding Player.SkipBackwardCommand}" IsVisible="{Binding Player.IsSeekable}">
                         <!-- Plain double-triangle, not FASymbolIcon's PreviousFilled/NextFilled - those
                              render with a vertical bar (⏮/⏭), which reads as "previous/next track"
                              rather than "skip back/forward N seconds". Matches the glyphs the phone
                              remote (RemoteControlPage.cs) already uses for the same buttons. -->
                         <TextBlock Text="⏪" FontSize="16" />
                     </Button>
-                    <Button Classes="glass-ctrl accent" Command="{Binding Player.TogglePauseCommand}" IsVisible="{Binding Player.CanPause}" Padding="10,6">
+                    <Button Classes="glass-ctrl accent" Command="{Binding Player.TogglePauseCommand}" IsVisible="{Binding Player.CanPause}">
                         <ui:FASymbolIcon Symbol="{Binding Player.IsPaused, Converter={StaticResource PausedToPlaySymbolConverter}}" FontSize="16" />
                     </Button>
-                    <Button Classes="glass-ctrl" Command="{Binding Player.SkipForwardCommand}" IsVisible="{Binding Player.IsSeekable}" Padding="10,6">
+                    <Button Classes="glass-ctrl" Command="{Binding Player.SkipForwardCommand}" IsVisible="{Binding Player.IsSeekable}">
                         <TextBlock Text="⏩" FontSize="16" />
                     </Button>
-                    <Button Classes="glass-ctrl" Command="{Binding Player.ToggleFullscreenCommand}" Padding="10,6">
+                    <Button Classes="glass-ctrl" Command="{Binding Player.ToggleFullscreenCommand}">
                         <ui:FASymbolIcon Symbol="FullScreenMaximize" FontSize="16" />
                     </Button>
-                    <Button Classes="glass-ctrl" Command="{Binding Player.ToggleMuteCommand}" Padding="10,6">
+                    <Button Classes="glass-ctrl" Command="{Binding Player.ToggleMuteCommand}">
                         <ui:FASymbolIcon Symbol="{Binding Player.IsMuted, Converter={StaticResource MutedToSymbolConverter}}" FontSize="16" />
                     </Button>
                     <Slider Width="100" Minimum="0" Maximum="100"

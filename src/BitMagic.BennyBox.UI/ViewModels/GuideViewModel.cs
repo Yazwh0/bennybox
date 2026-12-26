@@ -54,7 +54,10 @@ public partial class GuideViewModel : ViewModelBase
     // Each profile's categories, channels and series, kept between loads: they only change when a
     // source is refreshed, which always sends ChannelsUpdatedMessage (that clears this), while
     // re-reading 30k+ channels on every day/category change cost most of a category load.
-    private Dictionary<Guid, (IReadOnlyList<Category> Categories, IReadOnlyList<Channel> Channels, IReadOnlyList<Series> Series)> _profileCache = [];
+    private Dictionary<Guid, ProfileGuideData> _profileCache = [];
+
+    // The category the latest LoadAsync is for - see OnSelectedCategoryChanged.
+    private string? _loadingCategory;
 
     public string Title => "Guide";
 
@@ -108,6 +111,11 @@ public partial class GuideViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isLoading;
 
+    // True for the whole of a load, including the background part after the first screen is up
+    // (IsLoading, which drives the overlay, is already false by then) - drives the small spinner.
+    [ObservableProperty]
+    private bool _isUpdating;
+
     [NotifyPropertyChangedFor(nameof(HasLoadError))]
     [ObservableProperty]
     private string? _loadError;
@@ -159,8 +167,9 @@ public partial class GuideViewModel : ViewModelBase
 
         WeakReferenceMessenger.Default.Register<ChannelsUpdatedMessage>(this, (_, _) =>
         {
+            // A source refreshed in the background: keep what's on screen and swap in the new rows.
             _profileCache = [];
-            _ = LoadAsync();
+            _ = LoadAsync(quiet: Rows.Count > 0);
         });
         WeakReferenceMessenger.Default.Register<FavoritesUpdatedMessage>(this, (_, _) => { ApplyCategoryFilter(); _ = RefreshFavoriteFlagsAsync(); });
 
@@ -337,7 +346,9 @@ public partial class GuideViewModel : ViewModelBase
     // to the real value on its own without any help from here.
     partial void OnSelectedCategoryChanged(string value)
     {
-        if (value is null)
+        // Same for the ComboBox re-pushing the category already being loaded once its list is
+        // rebuilt: that's not a choice, and reloading for it loaded the whole guide twice at startup.
+        if (value is null || value == _loadingCategory)
         {
             return;
         }
@@ -403,7 +414,9 @@ public partial class GuideViewModel : ViewModelBase
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (!cancellationToken.IsCancellationRequested)
+                // A load may have swapped in new rows (e.g. the full list after the first screen)
+                // while this filtered the old ones - the load already applied the search to those.
+                if (!cancellationToken.IsCancellationRequested && ReferenceEquals(snapshot, _allRows))
                 {
                     Rows = new ObservableCollection<GuideRowViewModel>(filtered);
                 }
@@ -497,14 +510,33 @@ public partial class GuideViewModel : ViewModelBase
         }
     }
 
-    private async Task LoadAsync()
+    // How many channels (in display order) the first, quick pass loads before the rest - see
+    // LoadAsync. Roughly two in five channels have guide data, so this fills a screen or two.
+    private const int FirstScreenChannels = 300;
+
+    private record ProfileGuideData(IReadOnlyList<Category> Categories, IReadOnlyList<Channel> Channels, IReadOnlyList<Series> Series);
+
+    // Loads the guide for the current day and category. Shows something as soon as it can and does
+    // the heavy part in the background:
+    // - For All Categories, a first pass reads just the first FirstScreenChannels channels' programmes
+    //   through the channel index (milliseconds) and shows those, then the full window (60k+
+    //   programmes on a big provider) is read and swapped in.
+    // - quiet (a background source refresh) keeps the current rows up with no loading overlay and
+    //   swaps the new ones in when ready.
+    // Each stage is logged, so a slow guide on someone else's machine shows where the time went.
+    private async Task LoadAsync(bool quiet = false)
     {
         var requestId = ++_loadRequestId;
-        // Logged per stage, so a slow guide on someone else's machine shows where the time went.
+        var category = SelectedCategory;
+        _loadingCategory = category;
         var stopwatch = Stopwatch.StartNew();
-        long readMs = 0, buildMs = 0, applyMs = 0;
-        var programmeCount = 0;
-        IsLoading = true;
+        long firstScreenMs = 0;
+        if (!quiet)
+        {
+            IsLoading = true;
+        }
+
+        IsUpdating = true;
         LoadError = null;
         try
         {
@@ -512,151 +544,110 @@ public partial class GuideViewModel : ViewModelBase
             var dayStartUtc = DateTime.UtcNow.Date.AddDays(DayOffset);
             var windowStart = DayOffset == 0 ? nowUtc.AddMinutes(-30) : dayStartUtc;
             var windowEnd = windowStart.AddHours(6);
-            WindowStartUtc = windowStart;
-            WindowEndUtc = windowEnd;
 
-            var favoriteIds = await _favoriteRepository.GetFavoriteChannelIdsAsync();
-            var reminderKeys = (await _reminderRepository.GetAllAsync())
-                .Select(r => (r.ProfileId, r.ChannelTvgId, r.StartUtc))
-                .ToHashSet();
-            var profiles = await _profileRepository.GetEnabledAsync();
+            var favoritesTask = _favoriteRepository.GetFavoriteChannelIdsAsync();
+            var remindersTask = _reminderRepository.GetAllAsync();
+            var profilesTask = _profileRepository.GetEnabledAsync();
+            await Task.WhenAll(favoritesTask, remindersTask, profilesTask);
+            var favoriteIds = favoritesTask.Result;
+            var reminderKeys = remindersTask.Result.Select(r => (r.ProfileId, r.ChannelTvgId, r.StartUtc)).ToHashSet();
+            var profiles = profilesTask.Result;
 
-            var selectedCategoryAtLoad = SelectedCategory;
-
-            var profileData = new List<(IReadOnlyList<Category> Categories, IReadOnlyList<Channel> Channels, IReadOnlyList<EpgProgramme> Programmes)>();
-            var allSeriesForLogoFallback = new List<Series>();
+            var profileData = new List<(Guid ProfileId, ProfileGuideData Data)>();
             foreach (var profile in profiles)
             {
-                var cache = _profileCache;
-                if (!cache.TryGetValue(profile.Id, out var cached))
-                {
-                    cached = (await _channelRepository.GetCategoriesAsync(profile.Id),
-                              await _channelRepository.GetChannelsAsync(profile.Id),
-                              await _seriesRepository.GetSeriesAsync(profile.Id));
-                    cache[profile.Id] = cached;
-                }
-
-                var (categories, channels, series) = cached;
-
-                // With one category picked, fetch just its channels' programmes: on a big provider
-                // the whole profile's window is tens of thousands of rows for maybe twenty channels.
-                IReadOnlyList<EpgProgramme> programmes;
-                if (selectedCategoryAtLoad == AllCategoriesLabel)
-                {
-                    programmes = await _epgRepository.GetProgrammesInRangeAsync(profile.Id, windowStart, windowEnd);
-                }
-                else
-                {
-                    var categoryIds = categories.Where(c => c.Name == selectedCategoryAtLoad).Select(c => c.Id).ToHashSet();
-                    var tvgIds = channels
-                        .Where(c => c.CategoryId is not null && categoryIds.Contains(c.CategoryId) && !string.IsNullOrEmpty(c.TvgId))
-                        .Select(c => c.TvgId!)
-                        .ToList();
-                    programmes = await _epgRepository.GetProgrammesForChannelsInRangeAsync(profile.Id, tvgIds, windowStart, windowEnd);
-                }
-
-                profileData.Add((categories, channels, programmes));
-                allSeriesForLogoFallback.AddRange(series);
+                profileData.Add((profile.Id, await GetProfileGuideDataAsync(profile.Id)));
             }
 
-            // See ChannelLogoFallbackSupport - not scoped per-profile.
-            var logoFallbackIndex = ChannelLogoFallbackSupport.BuildSeriesCoverIndex(allSeriesForLogoFallback);
-            readMs = stopwatch.ElapsedMilliseconds;
-            programmeCount = profileData.Sum(p => p.Programmes.Count);
+            var lookupsMs = stopwatch.ElapsedMilliseconds;
 
-            // Grouping programmes/channels and building a GuideRowViewModel per channel is real CPU
-            // work over potentially thousands of rows - keep it off the UI thread.
             await _contentPriority.EnsureLoadedAsync();
             await (BitMagic.BennyBox.UI.Services.CategoryFavourites.Current?.EnsureLoadedAsync() ?? Task.CompletedTask);
             var rank = _contentPriority.Ranker();
-            var (categoryNames, rows) = await Task.Run(() =>
+
+            // See ChannelLogoFallbackSupport - not scoped per-profile.
+            var logoFallbackIndex = ChannelLogoFallbackSupport.BuildSeriesCoverIndex(profileData.SelectMany(p => p.Data.Series));
+            var categoryNames = profileData.SelectMany(p => p.Data.Categories).Select(c => c.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => rank(n)).ToList();
+
+            // Every channel in this category, in display order, with its profile.
+            var shownChannels = await Task.Run(() => profileData
+                .SelectMany(p => ChannelsInCategory(p.Data, category))
+                .OrderBy(c => rank(c.Name)).ThenBy(c => c.Name)
+                .ToList());
+
+            List<GuideRowViewModel> BuildRows(IEnumerable<Channel> channels, IReadOnlyList<EpgProgramme> programmes)
             {
-                var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-                var builtRows = new List<GuideRowViewModel>();
-
-                foreach (var (categories, channels, programmes) in profileData)
+                // Case-insensitive like the feed/playlist ids themselves (see EpgImportService).
+                var byChannel = programmes
+                    .GroupBy(p => p.ProfileId + "|" + p.ChannelTvgId, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.OrderBy(p => p.StartUtc).ToList(), StringComparer.OrdinalIgnoreCase);
+                var rows = new List<GuideRowViewModel>();
+                foreach (var channel in channels)
                 {
-                    var programmesByChannel = programmes
-                        .GroupBy(p => p.ChannelTvgId, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(
-                            g => g.Key,
-                            g => (IReadOnlyList<EpgProgramme>)g.OrderBy(p => p.StartUtc).ToList(),
-                            StringComparer.OrdinalIgnoreCase);
-
-                    var categoryNameById = categories.ToDictionary(c => c.Id, c => c.Name);
-                    foreach (var name in categoryNameById.Values)
+                    var channelProgrammes = !string.IsNullOrEmpty(channel.TvgId) && byChannel.TryGetValue(channel.ProfileId + "|" + channel.TvgId, out var found)
+                        ? found.Select(p => new ProgrammeViewModel(p, reminderKeys.Contains((channel.ProfileId, channel.TvgId!, p.StartUtc)))).ToList()
+                        : [];
+                    rows.Add(new GuideRowViewModel(channel, channelProgrammes, windowStart, windowEnd, nowUtc, PixelsPerMinute, favoriteIds.Contains(channel.Id),
+                        ChannelLogoFallbackSupport.FindFallback(logoFallbackIndex, channel.Name))
                     {
-                        names.Add(name);
-                    }
-
-                    var filteredChannels = selectedCategoryAtLoad == AllCategoriesLabel
-                        ? channels
-                        : channels.Where(c => c.CategoryId is not null &&
-                                               categoryNameById.TryGetValue(c.CategoryId, out var name) &&
-                                               name == selectedCategoryAtLoad);
-
-                    foreach (var channel in filteredChannels)
-                    {
-                        var rawProgrammes = !string.IsNullOrEmpty(channel.TvgId) &&
-                                             programmesByChannel.TryGetValue(channel.TvgId, out var found)
-                            ? found
-                            : [];
-
-                        var channelProgrammes = rawProgrammes
-                            .Select(p => new ProgrammeViewModel(p, reminderKeys.Contains((channel.ProfileId, channel.TvgId!, p.StartUtc))))
-                            .ToList();
-
-                        builtRows.Add(new GuideRowViewModel(channel, channelProgrammes, windowStart, windowEnd, nowUtc, PixelsPerMinute, favoriteIds.Contains(channel.Id),
-                            ChannelLogoFallbackSupport.FindFallback(logoFallbackIndex, channel.Name))
-                        {
-                            TuneRequested = TuneChannel,
-                            CatchupRequested = RequestCatchup,
-                            ReminderToggleRequested = ToggleReminder
-                        });
-                    }
+                        TuneRequested = TuneChannel,
+                        CatchupRequested = RequestCatchup,
+                        ReminderToggleRequested = ToggleReminder
+                    });
                 }
 
-                return (names, builtRows);
-            });
+                return rows;
+            }
+
+            // First pass: just the top of the list, straight through the channel index.
+            if (category == AllCategoriesLabel && !quiet && shownChannels.Count > FirstScreenChannels)
+            {
+                var firstChannels = shownChannels.Take(FirstScreenChannels).ToList();
+                var firstProgrammes = await ReadProgrammesForChannelsAsync(firstChannels, windowStart, windowEnd);
+                var firstRows = await Task.Run(() => BuildRows(firstChannels, firstProgrammes));
+                if (requestId != _loadRequestId)
+                {
+                    return;
+                }
+
+                await ShowRowsAsync(categoryNames, firstRows, windowStart, windowEnd);
+                IsLoading = false;
+                firstScreenMs = stopwatch.ElapsedMilliseconds;
+            }
+
+            // Full pass: with one category picked that's already a small, indexed read.
+            var readStart = stopwatch.ElapsedMilliseconds;
+            IReadOnlyList<EpgProgramme> allProgrammes;
+            if (category == AllCategoriesLabel)
+            {
+                var list = new List<EpgProgramme>();
+                foreach (var (profileId, _) in profileData)
+                {
+                    list.AddRange(await _epgRepository.GetProgrammesInRangeAsync(profileId, windowStart, windowEnd));
+                }
+
+                allProgrammes = list;
+            }
+            else
+            {
+                allProgrammes = await ReadProgrammesForChannelsAsync(shownChannels, windowStart, windowEnd);
+            }
+
+            var readMs = stopwatch.ElapsedMilliseconds - readStart;
+            var allRows = await Task.Run(() => BuildRows(shownChannels, allProgrammes));
+            var buildMs = stopwatch.ElapsedMilliseconds - readStart - readMs;
 
             if (requestId != _loadRequestId)
             {
-                // Superseded by a newer LoadAsync call while these DB reads were in flight - see
-                // _loadRequestId. Drop this stale pass instead of overwriting whatever the latest
-                // call already produced (or is still producing).
+                // Superseded by a newer LoadAsync call while this one was reading - see _loadRequestId.
                 return;
             }
 
-            var selectedCategory = SelectedCategory;
-            Categories.Clear();
-            Categories.Add(AllCategoriesLabel);
-            foreach (var name in categoryNames.OrderBy(n => rank(n)))
-            {
-                Categories.Add(name);
-            }
-
-            if (!Categories.Contains(selectedCategory))
-            {
-                selectedCategory = AllCategoriesLabel;
-            }
-            SelectedCategory = selectedCategory;
-            ApplyCategoryFilter();
-
-            buildMs = stopwatch.ElapsedMilliseconds - readMs;
-            _allRows = rows.OrderBy(r => rank(r.ChannelName)).ThenBy(r => r.ChannelName).ToList();
-            ApplyRowFilter();
-
-            // ApplyRowFilter swaps Rows to a brand-new collection (see its own comment), which the two
-            // synced ItemsControls (channel names + EPG timeline body) don't finish re-realizing and
-            // rendering synchronously - that layout/render pass is queued, not immediate. Without this,
-            // IsLoading flips back to false - hiding the spinner - a frame or two before the list has
-            // actually caught up, which reads as "it says it's done but the list is still updating".
-            // Awaiting a Render-priority dispatch here blocks until that queued work has drained.
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-            applyMs = stopwatch.ElapsedMilliseconds - readMs - buildMs;
+            await ShowRowsAsync(categoryNames, allRows, windowStart, windowEnd);
             _logger.LogInformation(
-                "Guide loaded in {TotalMs}ms (read {ReadMs}ms, build {BuildMs}ms, show {ApplyMs}ms): category {Category}, {Programmes} programmes, {Rows} rows shown",
-                stopwatch.ElapsedMilliseconds, readMs, buildMs, applyMs, selectedCategoryAtLoad, programmeCount, Rows.Count);
+                "Guide loaded in {TotalMs}ms (first screen at {FirstScreenMs}ms, lookups {LookupsMs}ms, programmes {ReadMs}ms, build {BuildMs}ms){Quiet}: category {Category}, {Programmes} programmes, {Rows} rows shown",
+                stopwatch.ElapsedMilliseconds, firstScreenMs, lookupsMs, readMs, buildMs, quiet ? " in the background" : "", category, allProgrammes.Count, Rows.Count);
         }
         catch (Exception ex)
         {
@@ -670,7 +661,83 @@ public partial class GuideViewModel : ViewModelBase
             if (requestId == _loadRequestId)
             {
                 IsLoading = false;
+                IsUpdating = false;
             }
         }
+    }
+
+    // Categories, channels and series only change when a source is refreshed - see _profileCache.
+    private async Task<ProfileGuideData> GetProfileGuideDataAsync(Guid profileId)
+    {
+        var cache = _profileCache;
+        if (!cache.TryGetValue(profileId, out var data))
+        {
+            data = new ProfileGuideData(
+                await _channelRepository.GetCategoriesAsync(profileId),
+                await _channelRepository.GetChannelsAsync(profileId),
+                await _seriesRepository.GetSeriesAsync(profileId));
+            cache[profileId] = data;
+        }
+
+        return data;
+    }
+
+    private static IEnumerable<Channel> ChannelsInCategory(ProfileGuideData data, string category)
+    {
+        if (category == AllCategoriesLabel)
+        {
+            return data.Channels;
+        }
+
+        var categoryIds = data.Categories.Where(c => c.Name == category).Select(c => c.Id).ToHashSet();
+        return data.Channels.Where(c => c.CategoryId is not null && categoryIds.Contains(c.CategoryId));
+    }
+
+    private async Task<IReadOnlyList<EpgProgramme>> ReadProgrammesForChannelsAsync(IReadOnlyList<Channel> channels, DateTime windowStart, DateTime windowEnd)
+    {
+        var result = new List<EpgProgramme>();
+        foreach (var group in channels.Where(c => !string.IsNullOrEmpty(c.TvgId)).GroupBy(c => c.ProfileId))
+        {
+            result.AddRange(await _epgRepository.GetProgrammesForChannelsInRangeAsync(group.Key, group.Select(c => c.TvgId!).ToList(), windowStart, windowEnd));
+        }
+
+        return result;
+    }
+
+    private async Task ShowRowsAsync(List<string> categoryNames, List<GuideRowViewModel> rows, DateTime windowStart, DateTime windowEnd)
+    {
+        WindowStartUtc = windowStart;
+        WindowEndUtc = windowEnd;
+
+        // Only touched when the list actually changed: rebuilding it makes the ComboBox drop and
+        // re-push its selection (see OnSelectedCategoryChanged).
+        var newCategories = categoryNames.Prepend(AllCategoriesLabel).ToList();
+        if (!Categories.SequenceEqual(newCategories))
+        {
+            var selectedCategory = SelectedCategory;
+            Categories.Clear();
+            foreach (var name in newCategories)
+            {
+                Categories.Add(name);
+            }
+
+            if (!Categories.Contains(selectedCategory))
+            {
+                selectedCategory = AllCategoriesLabel;
+            }
+
+            SelectedCategory = selectedCategory;
+        }
+
+        ApplyCategoryFilter();
+
+        _allRows = rows;
+        ApplyRowFilter();
+
+        // ApplyRowFilter swaps Rows to a brand-new collection, which the two synced ItemsControls
+        // (channel names + EPG timeline body) lay out and draw on a later pass, not synchronously.
+        // Waiting for a Render-priority dispatch means the spinner doesn't go away a frame or two
+        // before the list has actually caught up.
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
     }
 }

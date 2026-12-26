@@ -85,14 +85,22 @@ public class SqliteEpgRepository : IEpgRepository
             return (IReadOnlyDictionary<string, EpgNowNext>)result;
         }, cancellationToken);
 
+    // The guide grid's queries (GetProgrammesInRangeAsync / GetProgrammesForChannelsInRangeAsync) read
+    // only what the grid draws and read it by hand: a window on a big provider is 60k+ rows, and
+    // SELECT * through Dapper's mapping took ~3x as long as the query itself, mostly descriptions the
+    // grid never shows and per-row type conversion. Description and IconUrl are left null here -
+    // ChannelScheduleViewModel uses GetChannelProgrammesAsync, which reads everything.
+    private const string GuideColumns = "ChannelTvgId, Title, StartUtc, EndUtc";
+
     public Task<IReadOnlyList<EpgProgramme>> GetProgrammesInRangeAsync(Guid profileId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken = default) =>
         Task.Run(() =>
         {
             using var connection = _connectionFactory.CreateConnection();
-            var rows = connection.Query<EpgProgramme>(
-                "SELECT * FROM EpgProgramme WHERE ProfileId = @profileId AND StartUtc < @endUtc AND EndUtc > @startUtc",
-                new { profileId, startUtc, endUtc });
-            return (IReadOnlyList<EpgProgramme>)rows.ToList();
+            var result = new List<EpgProgramme>();
+            ReadGuideProgrammes(connection, profileId,
+                $"SELECT {GuideColumns} FROM EpgProgramme WHERE ProfileId = @profileId AND StartUtc < @endUtc AND EndUtc > @startUtc",
+                new { profileId, startUtc, endUtc }, result);
+            return (IReadOnlyList<EpgProgramme>)result;
         }, cancellationToken);
 
     // "+ProfileId" stops SQLite using IX_EpgProgramme_ProfileId, which it otherwise prefers (no
@@ -111,14 +119,31 @@ public class SqliteEpgRepository : IEpgRepository
             foreach (var chunk in channelTvgIds.Distinct().Chunk(BatchSize))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                result.AddRange(connection.Query<EpgProgramme>(
-                    "SELECT * FROM EpgProgramme WHERE +ProfileId = @profileId AND ChannelTvgId IN @ids AND StartUtc < @endUtc AND EndUtc > @startUtc",
-                    new { profileId, ids = chunk, startUtc, endUtc }));
+                ReadGuideProgrammes(connection, profileId,
+                    $"SELECT {GuideColumns} FROM EpgProgramme WHERE +ProfileId = @profileId AND ChannelTvgId IN @ids AND StartUtc < @endUtc AND EndUtc > @startUtc",
+                    new { profileId, ids = chunk, startUtc, endUtc }, result);
             }
 
             return (IReadOnlyList<EpgProgramme>)result;
         }, cancellationToken);
 
+    // Dapper still binds the parameters (its Guid/DateTime handling is what everything else uses).
+    private static void ReadGuideProgrammes(SqliteConnection connection, Guid profileId, string sql, object parameters, List<EpgProgramme> into)
+    {
+        using var reader = connection.ExecuteReader(sql, parameters);
+        while (reader.Read())
+        {
+            into.Add(new EpgProgramme
+            {
+                Id = Guid.Empty,
+                ProfileId = profileId,
+                ChannelTvgId = reader.GetString(0),
+                Title = reader.GetString(1),
+                StartUtc = reader.GetDateTime(2),
+                EndUtc = reader.GetDateTime(3)
+            });
+        }
+    }
     public Task<IReadOnlyList<EpgProgramme>> GetChannelProgrammesAsync(Guid profileId, string channelTvgId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken = default) =>
         Task.Run(() =>
         {

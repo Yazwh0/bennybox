@@ -26,7 +26,7 @@
                            IsVisible="{Binding HasLoadError}" />
                 <Grid ColumnDefinitions="*,Auto,Auto">
                     <TextBox Classes="glass" Grid.Column="0" Text="{Binding SearchText}" PlaceholderText="Search channels or what's on..." />
-                    <ui:FAProgressRing Grid.Column="1" IsActive="{Binding IsLoading}" IsVisible="{Binding IsLoading}"
+                    <ui:FAProgressRing Grid.Column="1" IsActive="{Binding IsUpdating}" IsVisible="{Binding IsUpdating}"
                                         Width="18" Height="18" Margin="6,0,0,0"
                                         ToolTip.Tip="{Binding RefreshElapsedLabel, TargetNullValue='Loading...'}" />
                     <Button Classes="glass-nav" Grid.Column="2" Content="&#8635;" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsLoading}"
