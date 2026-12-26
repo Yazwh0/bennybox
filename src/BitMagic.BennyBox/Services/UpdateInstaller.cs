@@ -33,7 +33,13 @@ public sealed class UpdateInstaller
 
     // Downloads (or reuses an earlier download of) the update's installer. False if the release has
     // no installer or the download failed or didn't match GitHub's checksum.
-    public async Task<bool> DownloadAsync(UpdateInfo update, CancellationToken cancellationToken = default)
+    // All of it on the thread pool: awaited from the UI thread, every await in here resumed back on it,
+    // and the file writes (a non-async FileStream writes on the calling thread) and the SHA-256 of a
+    // ~95MB installer then ran there too - the UI froze for the whole download.
+    public Task<bool> DownloadAsync(UpdateInfo update, CancellationToken cancellationToken = default) =>
+        Task.Run(() => DownloadCoreAsync(update, cancellationToken), cancellationToken);
+
+    private async Task<bool> DownloadCoreAsync(UpdateInfo update, CancellationToken cancellationToken)
     {
         if (update.WindowsInstaller is not { } asset)
         {
