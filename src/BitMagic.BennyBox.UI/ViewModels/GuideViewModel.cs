@@ -51,6 +51,11 @@ public partial class GuideViewModel : ViewModelBase
     // its own id and checks it's still the latest before touching any observable state.
     private int _loadRequestId;
 
+    // Each profile's categories, channels and series, kept between loads: they only change when a
+    // source is refreshed, which always sends ChannelsUpdatedMessage (that clears this), while
+    // re-reading 30k+ channels on every day/category change cost most of a category load.
+    private Dictionary<Guid, (IReadOnlyList<Category> Categories, IReadOnlyList<Channel> Channels, IReadOnlyList<Series> Series)> _profileCache = [];
+
     public string Title => "Guide";
 
     public PlayerViewModel Player { get; }
@@ -152,7 +157,11 @@ public partial class GuideViewModel : ViewModelBase
         _logger = logger;
         _contentPriority = contentPriority;
 
-        WeakReferenceMessenger.Default.Register<ChannelsUpdatedMessage>(this, (_, _) => _ = LoadAsync());
+        WeakReferenceMessenger.Default.Register<ChannelsUpdatedMessage>(this, (_, _) =>
+        {
+            _profileCache = [];
+            _ = LoadAsync();
+        });
         WeakReferenceMessenger.Default.Register<FavoritesUpdatedMessage>(this, (_, _) => { ApplyCategoryFilter(); _ = RefreshFavoriteFlagsAsync(); });
 
         _ = LoadAsync();
@@ -386,19 +395,25 @@ public partial class GuideViewModel : ViewModelBase
             var snapshot = _allRows;
             var query = SearchText.Trim();
             var hideEmpty = HideEmptyChannels;
+            var stopwatch = Stopwatch.StartNew();
             var filtered = await Task.Run(() => FilterRows(snapshot, query, hideEmpty), cancellationToken);
+            var filterMs = stopwatch.ElapsedMilliseconds;
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            Dispatcher.UIThread.Post(() =>
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (cancellationToken.IsCancellationRequested)
+                if (!cancellationToken.IsCancellationRequested)
                 {
-                    return;
+                    Rows = new ObservableCollection<GuideRowViewModel>(filtered);
                 }
-
-                Rows = new ObservableCollection<GuideRowViewModel>(filtered);
             });
+
+            // Same as LoadAsync: wait for the swapped list to be laid out and drawn, so the log shows
+            // the whole time until the results are on screen.
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            _logger.LogInformation("Guide search {Query}: filter {FilterMs}ms, shown after {TotalMs}ms, {Rows} of {AllRows} rows",
+                query, filterMs, stopwatch.ElapsedMilliseconds, filtered.Count, snapshot.Count);
         }
         catch (OperationCanceledException)
         {
@@ -485,6 +500,10 @@ public partial class GuideViewModel : ViewModelBase
     private async Task LoadAsync()
     {
         var requestId = ++_loadRequestId;
+        // Logged per stage, so a slow guide on someone else's machine shows where the time went.
+        var stopwatch = Stopwatch.StartNew();
+        long readMs = 0, buildMs = 0, applyMs = 0;
+        var programmeCount = 0;
         IsLoading = true;
         LoadError = null;
         try
@@ -502,21 +521,48 @@ public partial class GuideViewModel : ViewModelBase
                 .ToHashSet();
             var profiles = await _profileRepository.GetEnabledAsync();
 
+            var selectedCategoryAtLoad = SelectedCategory;
+
             var profileData = new List<(IReadOnlyList<Category> Categories, IReadOnlyList<Channel> Channels, IReadOnlyList<EpgProgramme> Programmes)>();
             var allSeriesForLogoFallback = new List<Series>();
             foreach (var profile in profiles)
             {
-                var categories = await _channelRepository.GetCategoriesAsync(profile.Id);
-                var channels = await _channelRepository.GetChannelsAsync(profile.Id);
-                var programmes = await _epgRepository.GetProgrammesInRangeAsync(profile.Id, windowStart, windowEnd);
+                var cache = _profileCache;
+                if (!cache.TryGetValue(profile.Id, out var cached))
+                {
+                    cached = (await _channelRepository.GetCategoriesAsync(profile.Id),
+                              await _channelRepository.GetChannelsAsync(profile.Id),
+                              await _seriesRepository.GetSeriesAsync(profile.Id));
+                    cache[profile.Id] = cached;
+                }
+
+                var (categories, channels, series) = cached;
+
+                // With one category picked, fetch just its channels' programmes: on a big provider
+                // the whole profile's window is tens of thousands of rows for maybe twenty channels.
+                IReadOnlyList<EpgProgramme> programmes;
+                if (selectedCategoryAtLoad == AllCategoriesLabel)
+                {
+                    programmes = await _epgRepository.GetProgrammesInRangeAsync(profile.Id, windowStart, windowEnd);
+                }
+                else
+                {
+                    var categoryIds = categories.Where(c => c.Name == selectedCategoryAtLoad).Select(c => c.Id).ToHashSet();
+                    var tvgIds = channels
+                        .Where(c => c.CategoryId is not null && categoryIds.Contains(c.CategoryId) && !string.IsNullOrEmpty(c.TvgId))
+                        .Select(c => c.TvgId!)
+                        .ToList();
+                    programmes = await _epgRepository.GetProgrammesForChannelsInRangeAsync(profile.Id, tvgIds, windowStart, windowEnd);
+                }
+
                 profileData.Add((categories, channels, programmes));
-                allSeriesForLogoFallback.AddRange(await _seriesRepository.GetSeriesAsync(profile.Id));
+                allSeriesForLogoFallback.AddRange(series);
             }
 
             // See ChannelLogoFallbackSupport - not scoped per-profile.
             var logoFallbackIndex = ChannelLogoFallbackSupport.BuildSeriesCoverIndex(allSeriesForLogoFallback);
-
-            var selectedCategoryAtLoad = SelectedCategory;
+            readMs = stopwatch.ElapsedMilliseconds;
+            programmeCount = profileData.Sum(p => p.Programmes.Count);
 
             // Grouping programmes/channels and building a GuideRowViewModel per channel is real CPU
             // work over potentially thousands of rows - keep it off the UI thread.
@@ -596,6 +642,7 @@ public partial class GuideViewModel : ViewModelBase
             SelectedCategory = selectedCategory;
             ApplyCategoryFilter();
 
+            buildMs = stopwatch.ElapsedMilliseconds - readMs;
             _allRows = rows.OrderBy(r => rank(r.ChannelName)).ThenBy(r => r.ChannelName).ToList();
             ApplyRowFilter();
 
@@ -606,6 +653,10 @@ public partial class GuideViewModel : ViewModelBase
             // actually caught up, which reads as "it says it's done but the list is still updating".
             // Awaiting a Render-priority dispatch here blocks until that queued work has drained.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
+            applyMs = stopwatch.ElapsedMilliseconds - readMs - buildMs;
+            _logger.LogInformation(
+                "Guide loaded in {TotalMs}ms (read {ReadMs}ms, build {BuildMs}ms, show {ApplyMs}ms): category {Category}, {Programmes} programmes, {Rows} rows shown",
+                stopwatch.ElapsedMilliseconds, readMs, buildMs, applyMs, selectedCategoryAtLoad, programmeCount, Rows.Count);
         }
         catch (Exception ex)
         {

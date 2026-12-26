@@ -60,7 +60,7 @@
                 <CheckBox Content="Hide channels with no info" IsChecked="{Binding HideEmptyChannels}" Foreground="{StaticResource GlassTextBrush}" />
             </StackPanel>
 
-            <Grid Grid.Row="1" ColumnDefinitions="130,*">
+            <Grid Grid.Row="1" ColumnDefinitions="210,*">
                 <Border Grid.Column="0" Background="{StaticResource SmokedBgBrush}" />
                 <ScrollViewer Grid.Column="1" Name="TimeHeaderScroll"
                               HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
@@ -70,7 +70,7 @@
                 </ScrollViewer>
             </Grid>
 
-            <Grid Grid.Row="2" ColumnDefinitions="130,*">
+            <Grid Grid.Row="2" ColumnDefinitions="210,*">
                 <ScrollViewer Grid.Column="0" Name="ChannelNamesScroll"
                               HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
                     <ItemsControl ItemsSource="{Binding Rows}">
@@ -97,7 +97,7 @@
                                                 CommandParameter="{Binding}"
                                                 VerticalAlignment="Stretch"
                                                 Foreground="{StaticResource GlassTextDimBrush}"
-                                                Padding="6,0" Margin="0,0,4,0" />
+                                                Padding="4,0" Margin="0,0,2,0" />
                                         <!-- The name opens the channel's own page (schedule and catch-up) on Live TV;
                                              the play button beside it watches it live straight away. -->
                                         <Button Classes="glass-nav flat" Grid.Column="1"
@@ -106,19 +106,21 @@
                                                 Command="{Binding #RootControl.DataContext.OpenChannelPageCommand}"
                                                 CommandParameter="{Binding}"
                                                 ToolTip.Tip="Schedule and catch-up">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <!-- A Grid, not a horizontal StackPanel: a StackPanel gives the name
+                                                 unlimited width, so it never wraps to its second line. -->
+                                            <Grid ColumnDefinitions="Auto,*">
                                                 <controls:ChannelLogoImage LogoUrl="{Binding Channel.LogoUrl}"
                                                                             FallbackLogoUrl="{Binding FallbackLogoUrl}"
                                                                             TmdbFallbackTitle="{Binding ChannelName}"
                                                                             Width="28" Height="28" VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding ChannelName}" VerticalAlignment="Center"
+                                                <TextBlock Grid.Column="1" Text="{Binding ChannelName}" VerticalAlignment="Center" Margin="6,0,0,0"
                                                            TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" FontSize="12"
                                                            Foreground="{StaticResource GlassTextBrush}" />
-                                            </StackPanel>
+                                            </Grid>
                                         </Button>
                                         <Button Classes="glass-nav flat" Grid.Column="2" Content="&#9654;" ToolTip.Tip="Watch live"
                                                 Command="{Binding #RootControl.DataContext.SelectChannelCommand}" CommandParameter="{Binding}"
-                                                VerticalAlignment="Stretch" Foreground="{StaticResource GlassTextDimBrush}" Padding="6,0" Margin="4,0,0,0" />
+                                                VerticalAlignment="Stretch" Foreground="{StaticResource GlassTextDimBrush}" Padding="4,0" Margin="2,0,0,0" />
                                     </Grid>
                                 </Border>
                             </DataTemplate>

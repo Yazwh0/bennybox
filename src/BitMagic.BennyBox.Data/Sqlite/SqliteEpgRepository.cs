@@ -95,6 +95,30 @@ public class SqliteEpgRepository : IEpgRepository
             return (IReadOnlyList<EpgProgramme>)rows.ToList();
         }, cancellationToken);
 
+    // "+ProfileId" stops SQLite using IX_EpgProgramme_ProfileId, which it otherwise prefers (no
+    // ANALYZE stats) and which walks every programme in the profile - for one category on a large
+    // provider that's ~370ms against ~0ms through IX_EpgProgramme_Channel (ChannelTvgId, StartUtc).
+    public Task<IReadOnlyList<EpgProgramme>> GetProgrammesForChannelsInRangeAsync(Guid profileId, IReadOnlyCollection<string> channelTvgIds, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken = default) =>
+        Task.Run(() =>
+        {
+            var result = new List<EpgProgramme>();
+            if (channelTvgIds.Count == 0)
+            {
+                return (IReadOnlyList<EpgProgramme>)result;
+            }
+
+            using var connection = _connectionFactory.CreateConnection();
+            foreach (var chunk in channelTvgIds.Distinct().Chunk(BatchSize))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                result.AddRange(connection.Query<EpgProgramme>(
+                    "SELECT * FROM EpgProgramme WHERE +ProfileId = @profileId AND ChannelTvgId IN @ids AND StartUtc < @endUtc AND EndUtc > @startUtc",
+                    new { profileId, ids = chunk, startUtc, endUtc }));
+            }
+
+            return (IReadOnlyList<EpgProgramme>)result;
+        }, cancellationToken);
+
     public Task<IReadOnlyList<EpgProgramme>> GetChannelProgrammesAsync(Guid profileId, string channelTvgId, DateTime startUtc, DateTime endUtc, CancellationToken cancellationToken = default) =>
         Task.Run(() =>
         {
