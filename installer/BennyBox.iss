@@ -43,6 +43,10 @@ WizardStyle=modern
 ; same user's profile. {autopf}/{autodesktop}/{group} below all resolve to their per-user
 ; equivalents automatically once this is set.
 PrivilegesRequired=lowest
+; A self-update closes the app itself first; never restart it from here as well (the [Run] entry
+; below decides that), or an install-on-exit would open the app again unasked.
+CloseApplications=yes
+RestartApplications=no
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 SetupIconFile=..\src\BitMagic.BennyBox\Assets\icon.ico
@@ -64,8 +68,16 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+; The app's own self-update (UpdateInstaller) runs this silently, and passes /RELAUNCH=1 for "Restart now".
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: ShouldRelaunch
 
 [UninstallDelete]
 ; Cleans up logs the app writes at runtime (not part of the install payload) - settings/DB under
 ; %APPDATA%\BennyBox are left in place so reinstalling doesn't lose the user's profiles/favorites.
 Type: filesandordirs; Name: "{userappdata}\BennyBox\logs"
+
+[Code]
+function ShouldRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;

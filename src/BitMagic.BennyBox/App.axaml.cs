@@ -6,6 +6,7 @@ using Avalonia.Styling;
 using BitMagic.BennyBox.ViewModels;
 using BitMagic.BennyBox.Views;
 using BitMagic.BennyBox.Core.Services;
+using BitMagic.BennyBox.Services;
 using BitMagic.BennyBox.UI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -44,6 +45,8 @@ public partial class App : Application
 
             desktop.Exit += (_, _) =>
             {
+                // A downloaded update installs now that the app is closing (see UpdateInstaller).
+                Services?.GetService<UpdateInstaller>()?.RunIfPending();
                 _host?.Dispose();
 #if DEBUG
                 _debugRemoteControlServer?.Dispose();

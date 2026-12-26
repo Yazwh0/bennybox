@@ -73,13 +73,17 @@
                      opt out via Settings -> Updates. -->
                 <Border Background="{StaticResource GlassPanelStrongBrush}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1" Padding="10,6" Margin="8,8,8,0" CornerRadius="6"
                         IsVisible="{Binding HasUpdateAvailable}">
-                    <Grid ColumnDefinitions="*,Auto,Auto">
+                    <!-- See MainWindowViewModel.ShowUpdateAsync: with "Install updates automatically" on,
+                         the update downloads in the background and installs when the app closes. -->
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                         <TextBlock Grid.Column="0" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource GlassTextBrush}">
                             <Run Text="Benny Box" FontWeight="Bold" />
-                            <Run Text="{Binding AvailableUpdate.Version, Mode=OneWay, StringFormat=' {0} is available'}" />
+                            <Run Text="{Binding UpdateBannerText, Mode=OneWay}" />
                         </TextBlock>
-                        <Button Classes="glass-ctrl accent" Grid.Column="1" Content="View" Command="{Binding OpenUpdateCommand}" Margin="8,0,0,0" />
-                        <Button Classes="glass-nav" Grid.Column="2" Content="✕" Command="{Binding DismissUpdateCommand}" Margin="8,0,0,0" />
+                        <Button Classes="glass-ctrl accent" Grid.Column="1" Content="{Binding UpdateNowLabel}" Command="{Binding UpdateNowCommand}"
+                                IsVisible="{Binding CanUpdateNow}" Margin="8,0,0,0" />
+                        <Button Classes="glass-ctrl" Grid.Column="2" Content="What's new" Command="{Binding OpenUpdateCommand}" Margin="8,0,0,0" />
+                        <Button Classes="glass-nav" Grid.Column="3" Content="✕" Command="{Binding DismissUpdateCommand}" Margin="8,0,0,0" />
                     </Grid>
                 </Border>
             </StackPanel>

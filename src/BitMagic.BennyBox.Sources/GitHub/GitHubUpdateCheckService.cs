@@ -43,7 +43,7 @@ public class GitHubUpdateCheckService : IUpdateCheckService
             }
 
             var releaseUrl = release.HtmlUrl ?? $"https://github.com/Yazwh0/bennybox/releases/tag/{tagName}";
-            return new UpdateInfo(tagName.TrimStart('v'), releaseUrl);
+            return new UpdateInfo(tagName.TrimStart('v'), releaseUrl, FindWindowsInstaller(release));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -79,6 +79,28 @@ public class GitHubUpdateCheckService : IUpdateCheckService
         return Assembly.GetEntryAssembly()?.GetName().Version;
     }
 
+    // The release workflow names it BennyBoxSetup-<version>.exe (see installer/BennyBox.iss).
+    private static UpdateAsset? FindWindowsInstaller(GitHubRelease release)
+    {
+        var asset = release.Assets?.FirstOrDefault(a =>
+            a.Name is { } name && a.DownloadUrl is not null &&
+            name.StartsWith("BennyBoxSetup-", StringComparison.OrdinalIgnoreCase) &&
+            name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+        if (asset is null)
+        {
+            return null;
+        }
+
+        // GitHub gives "sha256:<hex>" for assets uploaded since mid-2025.
+        string? sha256 = null;
+        if (asset.Digest is { } digest && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        {
+            sha256 = digest["sha256:".Length..].ToLowerInvariant();
+        }
+
+        return new UpdateAsset(asset.Name!, asset.DownloadUrl!, sha256);
+    }
+
     private sealed class GitHubRelease
     {
         [JsonPropertyName("tag_name")]
@@ -86,5 +108,20 @@ public class GitHubUpdateCheckService : IUpdateCheckService
 
         [JsonPropertyName("html_url")]
         public string? HtmlUrl { get; set; }
+
+        [JsonPropertyName("assets")]
+        public List<GitHubAsset>? Assets { get; set; }
+    }
+
+    private sealed class GitHubAsset
+    {
+        [JsonPropertyName("name")]
+        public string? Name { get; set; }
+
+        [JsonPropertyName("browser_download_url")]
+        public string? DownloadUrl { get; set; }
+
+        [JsonPropertyName("digest")]
+        public string? Digest { get; set; }
     }
 }

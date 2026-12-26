@@ -119,6 +119,16 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private bool _checkForUpdatesAutomatically = true;
 
+    // Desktop only (Settings -> Updates): download a new release in the background and install it
+    // when the app closes - see MainWindowViewModel and UpdateInstaller. Same "only an explicit
+    // false turns it off" rule as CheckForUpdatesAutomatically.
+    [ObservableProperty]
+    private bool _installUpdatesAutomatically = true;
+
+    // The last update "Check now" found, for MainWindowViewModel to pick up and show in its banner.
+    [ObservableProperty]
+    private UpdateInfo? _lastFoundUpdate;
+
     // Deliberately separate from IsBusy/StatusMessage above - those are shared by profile refresh/
     // add/remove and would otherwise disable unrelated buttons (Add Profile, Clear all downloads) or
     // get clobbered by an unrelated status message while a manual update check is in flight.
@@ -488,7 +498,18 @@ public partial class SettingsViewModel : ViewModelBase
     {
         _isApplyingSavedCheckForUpdates = true;
         CheckForUpdatesAutomatically = await _settingsStore.GetAsync("CheckForUpdatesAutomatically") != "false";
+        InstallUpdatesAutomatically = await _settingsStore.GetAsync("InstallUpdatesAutomatically") != "false";
         _isApplyingSavedCheckForUpdates = false;
+    }
+
+    partial void OnInstallUpdatesAutomaticallyChanged(bool value)
+    {
+        if (_isApplyingSavedCheckForUpdates)
+        {
+            return;
+        }
+
+        _ = _settingsStore.SetAsync("InstallUpdatesAutomatically", value ? "true" : "false");
     }
 
     partial void OnCheckForUpdatesAutomaticallyChanged(bool value)
@@ -510,6 +531,13 @@ public partial class SettingsViewModel : ViewModelBase
         {
             var update = await _updateCheckService.CheckForUpdateAsync();
             UpdateCheckStatus = update is not null ? $"Version {update.Version} is available." : "You're up to date.";
+            if (update is not null)
+            {
+                // Cleared first so finding the same version again still notifies (records compare
+                // by value), e.g. to bring back a banner that was dismissed.
+                LastFoundUpdate = null;
+                LastFoundUpdate = update;
+            }
         }
         finally
         {

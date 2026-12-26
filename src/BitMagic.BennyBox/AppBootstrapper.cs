@@ -60,6 +60,11 @@ internal static class AppBootstrapper
         services.AddSingleton<RemoteControlServer>();
         services.AddSingleton<RemoteControlViewModel>();
 
+        // Self-update: downloads a release's installer and runs it when the app closes.
+        services.AddSingleton<UpdateInstaller>();
+        services.AddHttpClient(UpdateInstaller.HttpClientName, client =>
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("BennyBox"));
+
         SharedServiceRegistration.AddSharedServices(services);
     }
 

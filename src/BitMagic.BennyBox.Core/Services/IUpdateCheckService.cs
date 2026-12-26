@@ -1,8 +1,8 @@
 namespace BitMagic.BennyBox.Core.Services;
 
-// Checked once at startup (see MainWindowViewModel) against the running app's own version - a
-// background nicety, not something the app depends on, so a failed check (offline, GitHub down,
-// rate-limited) is swallowed by the implementation and just returns null rather than surfacing
+// Checked at startup and then every few hours (see MainWindowViewModel) against the running app's own
+// version - a background nicety, not something the app depends on, so a failed check (offline, GitHub
+// down, rate-limited) is swallowed by the implementation and just returns null rather than surfacing
 // anywhere as an error.
 public interface IUpdateCheckService
 {
@@ -21,4 +21,9 @@ public interface IUpdateCheckService
     bool IsAvailable => true;
 }
 
-public record UpdateInfo(string Version, string ReleaseUrl);
+// WindowsInstaller is the release's BennyBoxSetup-x.y.z.exe, when it has one - what the desktop app
+// downloads to update itself (see UpdateInstaller in the desktop project).
+public record UpdateInfo(string Version, string ReleaseUrl, UpdateAsset? WindowsInstaller = null);
+
+// Sha256 is the lowercase hex digest GitHub reports for the asset, or null if it didn't give one.
+public record UpdateAsset(string Name, string DownloadUrl, string? Sha256);
